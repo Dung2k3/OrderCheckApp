@@ -8,7 +8,7 @@ NOTES = ["1. Note 1", "2. Note 2", "3. Note 3"]
 
 @app.get("/health")
 def health():
-    return jsonify(status="fail")
+    return jsonify(status="ok")
 
 
 @app.post("/notes")
