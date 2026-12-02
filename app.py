@@ -3,7 +3,7 @@ from flask import Flask, jsonify, request
 app = Flask(__name__)
 
 # Lưu tạm trong bộ nhớ, đủ cho mục đích demo.
-NOTES = []
+NOTES = ["1. Note 1", "2. Note 2", "3. Note 3"]
 
 
 @app.get("/health")
