@@ -1,0 +1,94 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  # Rollback: chạy tay, nhập commit SHA cũ cần deploy lại.
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit SHA cần rollback (image đã có trên ghcr.io)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Lint
+        run: flake8 .
+
+      - name: Unit test
+        run: pytest -v
+
+  build-and-push:
+    # Chỉ chạy khi đã merge vào main và CI pass.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image name
+        id: meta
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.image }}
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Trigger Render deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE: ${{ needs.build-and-push.outputs.image }}
+        run: |
+          curl --fail --silent --show-error -X POST \
+            "${HOOK}&imgURL=$(printf '%s' "$IMAGE" | jq -sRr @uri)" > /dev/null
+
+  rollback:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Redeploy old image
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "SHA không hợp lệ"; exit 1; }
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${SHA}"
+          curl --fail --silent --show-error -X POST \
+            "${HOOK}&imgURL=$(printf '%s' "$IMAGE" | jq -sRr @uri)" > /dev/null
